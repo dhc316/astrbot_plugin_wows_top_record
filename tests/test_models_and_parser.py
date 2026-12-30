@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from core.models import ParsedCommand, RecordMetric, Region, ShipMeta
+from core.models import ParsedCommand, RecordFilter, RecordMetric, Region, ShipMeta
 from core.records_service import parse_wws_command
 
 
@@ -139,15 +139,69 @@ class CommandParserTests(unittest.TestCase):
             ("bind asia", "绑定格式"),
             ("bind asia Nick extra", "绑定格式"),
             ("me", "查询格式"),
-            ("我的 经验 5 extra", "查询格式"),
+            ("我的 经验 5 extra", "无法识别筛选条件"),
             ("asia Nick", "查询格式"),
-            ("eu Nick xp 5 extra", "查询格式"),
+            ("eu Nick xp 5 extra", "无法识别筛选条件"),
+            ("me 伤害 5 10", "榜单数量重复"),
+            ("me 船", "请填写战舰名称"),
         )
         for raw, reason in cases:
             with self.subTest(raw=raw):
                 command = parse_wws_command(raw)
                 self.assertEqual(command.action, "invalid")
                 self.assertIn(reason, command.error_message)
+
+    def test_filter_arguments_parsing(self):
+        cmd1 = parse_wws_command("/wws me 伤害 10 T10 驱逐舰")
+        self.assertEqual(cmd1.action, "query_me")
+        self.assertEqual(cmd1.metric, RecordMetric.DAMAGE)
+        self.assertEqual(cmd1.top_n, 10)
+        self.assertEqual(
+            cmd1.filters,
+            RecordFilter(
+                tiers=frozenset({10}),
+                ship_types=frozenset({"Destroyer"}),
+            ),
+        )
+
+        cmd2 = parse_wws_command("me 经验 T8-T10 美系 巡洋舰", default_top_n=8)
+        self.assertEqual(cmd2.action, "query_me")
+        self.assertEqual(cmd2.top_n, 8)
+        self.assertEqual(
+            cmd2.filters,
+            RecordFilter(
+                tiers=frozenset({8, 9, 10}),
+                ship_types=frozenset({"Cruiser"}),
+                nations=frozenset({"usa"}),
+            ),
+        )
+
+        cmd3 = parse_wws_command("/wws asia dhc316 伤害 5 超战 日系")
+        self.assertEqual(cmd3.action, "query_player")
+        self.assertEqual(cmd3.region, Region.ASIA)
+        self.assertEqual(cmd3.nickname, "dhc316")
+        self.assertEqual(cmd3.top_n, 5)
+        self.assertEqual(
+            cmd3.filters,
+            RecordFilter(tiers=frozenset({11}), nations=frozenset({"japan"})),
+        )
+
+    def test_ship_profile_command_parsing(self):
+        cmd1 = parse_wws_command("/wws me 船 猫鲨")
+        self.assertEqual(
+            cmd1,
+            ParsedCommand("ship_me", ship_query="猫鲨"),
+        )
+        cmd2 = parse_wws_command("/wws asia dhc316 ship USS Des Moines")
+        self.assertEqual(
+            cmd2,
+            ParsedCommand(
+                "ship_player",
+                region=Region.ASIA,
+                nickname="dhc316",
+                ship_query="USS Des Moines",
+            ),
+        )
 
 
 if __name__ == "__main__":

@@ -164,9 +164,9 @@ class PluginMainTests(unittest.IsolatedAsyncioTestCase):
         }
         await self.start_plugin()
 
-        self.assertEqual(
+        self.assertIn(
+            "绑定成功：亚服 dhc316。",
             await self.command("/wws 绑定 asia dhc316"),
-            "绑定成功：亚服 dhc316。发送 /wws me 伤害 查看纪录。",
         )
         await self.assert_png_reply("/wws me damage 5")
         asia = self.core.Region.ASIA
@@ -234,6 +234,103 @@ class PluginMainTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply, "处理战舰世界命令时出错，请稍后重试。")
         self.assertNotIn(secret, reply)
         self.assertNotIn(secret, repr(self.logger.mock_calls))
+
+    async def test_ship_profile_and_filtered_query_render_png(self):
+        self.wg.search_player.return_value = [self.core.PlayerSummary(316, "dhc316")]
+        self.wg.get_account_info.return_value = {
+            "nickname": "dhc316",
+            "hidden_profile": False,
+            "statistics": {
+                "pvp": {"battles": 100, "wins": 55, "max_damage_dealt": 260_000}
+            },
+        }
+        self.wg.get_ships_stats.return_value = [
+            {
+                "ship_id": 7,
+                "pvp": {
+                    "battles": 50,
+                    "wins": 31,
+                    "survived_battles": 28,
+                    "damage_dealt": 5_500_000,
+                    "xp": 110_000,
+                    "frags": 65,
+                    "art_agro": 75_000_000,
+                    "torpedo_agro": 15_000_000,
+                    "main_battery": {"shots": 1000, "hits": 360},
+                    "max_damage_dealt": 260_000,
+                    "max_xp": 6600,
+                    "max_frags_battle": 6,
+                    "max_planes_killed": 12,
+                    "max_ships_spotted": 5,
+                    "max_total_agro": 2_800_000,
+                },
+            }
+        ]
+        self.wg.get_ships_encyclopedia.return_value = {
+            7: self.core.ShipMeta(7, "猫鲨", 10, "Destroyer", "japan", is_special=True)
+        }
+        await self.start_plugin()
+
+        await self.assert_png_reply("/wws asia dhc316 伤害 5 T10 驱逐舰")
+        await self.assert_png_reply("/wws asia dhc316 船 猫鲨")
+
+    async def test_text_mode_and_image_fallback_return_plain_text(self):
+        self.wg.search_player.return_value = [self.core.PlayerSummary(316, "dhc316")]
+        self.wg.get_account_info.return_value = {
+            "nickname": "dhc316",
+            "hidden_profile": False,
+            "statistics": {"pvp": {"battles": 50, "wins": 30, "max_damage_dealt": 200_000}},
+        }
+        self.wg.get_ships_stats.return_value = [
+            {
+                "ship_id": 7,
+                "pvp": {
+                    "battles": 20,
+                    "wins": 12,
+                    "survived_battles": 10,
+                    "damage_dealt": 2_000_000,
+                    "xp": 40_000,
+                    "frags": 20,
+                    "max_damage_dealt": 200_000,
+                    "max_xp": 4950,
+                    "max_frags_battle": 5,
+                    "max_planes_killed": 10,
+                    "max_ships_spotted": 4,
+                    "max_total_agro": 1_500_000,
+                },
+            }
+        ]
+        self.wg.get_ships_encyclopedia.return_value = {
+            7: self.core.ShipMeta(7, "猫鲨", 10, "Destroyer", "japan", is_special=True)
+        }
+        await self.start_plugin()
+
+        # Fallback when Pillow card rendering fails
+        with patch.object(self.main, "render_records_card", side_effect=RuntimeError("boom")):
+            reply = await self.command("/wws asia dhc316 伤害 5")
+        self.assertIsInstance(reply, str)
+        self.assertIn("猫鲨", reply)
+        self.assertIn("200,000", reply)
+
+        with patch.object(self.main, "render_ship_profile_card", side_effect=RuntimeError("boom")):
+            reply_ship = await self.command("/wws asia dhc316 船 猫鲨")
+        self.assertIsInstance(reply_ship, str)
+        self.assertIn("单船巅峰档案", reply_ship)
+        self.assertIn("猫鲨", reply_ship)
+
+        # Explicit text mode skips image rendering completely
+        with patch.object(self.main, "WGClient", return_value=self.wg):
+            text_plugin = self.main.WoWSRecordsPlugin(
+                Mock(), {"application_id": "test-id", "result_style": "text"}
+            )
+        await text_plugin.initialize()
+        self.addAsyncCleanup(text_plugin.terminate)
+        event = Mock(message_str="/wws asia dhc316 伤害 5")
+        event.get_sender_id.return_value = "user-1"
+        event.plain_result.side_effect = lambda text: text
+        replies = [r async for r in text_plugin.wws_command(event)]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("单场伤害榜", replies[0])
 
 
 if __name__ == "__main__":

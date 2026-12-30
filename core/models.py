@@ -189,6 +189,73 @@ class ShipRecordRow:
     icon_path: str | None = None
 
 
+_TYPE_CN_LABELS = {
+    "Battleship": "战列舰",
+    "Cruiser": "巡洋舰",
+    "Destroyer": "驱逐舰",
+    "AirCarrier": "航空母舰",
+    "Submarine": "潜艇",
+}
+_NATION_CN_LABELS = {
+    "japan": "日系",
+    "usa": "美系",
+    "ussr": "苏系",
+    "germany": "德系",
+    "uk": "英系",
+    "france": "法系",
+    "italy": "意系",
+    "pan_asia": "泛亚",
+    "europe": "欧洲",
+    "pan_america": "泛美",
+    "commonwealth": "英联邦",
+    "netherlands": "荷兰",
+    "spain": "西班牙",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class RecordFilter:
+    tiers: frozenset[int] = frozenset()
+    ship_types: frozenset[str] = frozenset()
+    nations: frozenset[str] = frozenset()
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.tiers or self.ship_types or self.nations)
+
+    def matches(self, meta: ShipMeta | None) -> bool:
+        if self.is_empty:
+            return True
+        if meta is None:
+            return False
+        if self.tiers and meta.tier not in self.tiers:
+            return False
+        if self.ship_types and meta.ship_type not in self.ship_types:
+            return False
+        if self.nations and meta.nation not in self.nations:
+            return False
+        return True
+
+    def describe(self) -> str:
+        parts: list[str] = []
+        if self.tiers:
+            labels = ["超战" if t >= 11 else f"T{t}" for t in sorted(self.tiers)]
+            parts.append("/".join(labels))
+        if self.ship_types:
+            parts.append(
+                "、".join(
+                    _TYPE_CN_LABELS.get(t, t) for t in sorted(self.ship_types)
+                )
+            )
+        if self.nations:
+            parts.append(
+                "、".join(
+                    _NATION_CN_LABELS.get(n, n) for n in sorted(self.nations)
+                )
+            )
+        return " · ".join(parts)
+
+
 @dataclass(frozen=True, slots=True)
 class RecordsReport:
     nickname: str
@@ -204,13 +271,58 @@ class RecordsReport:
     xp_mode: str
     generated_at: str
     rows: list[ShipRecordRow]
+    filter_desc: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ShipProfileReport:
+    nickname: str
+    account_id: int
+    region: Region
+    ship_id: int
+    ship_name: str
+    tier: int | None
+    ship_type: str | None
+    nation: str | None
+    is_premium: bool
+    is_special: bool
+    icon_path: str | None
+    battles: int
+    wins: int
+    survived_battles: int
+    win_rate: float
+    survival_rate: float
+    avg_damage: int
+    avg_xp: int
+    avg_frags: float
+    avg_agro: int
+    main_battery_hit_rate: float | None
+    max_damage: int
+    max_xp: int
+    max_frags: int
+    max_planes: int
+    max_spotted: int
+    max_agro: int
+    xp_mode: str
+    generated_at: str
 
 
 @dataclass(frozen=True, slots=True)
 class ParsedCommand:
-    action: Literal["help", "bind", "unbind", "query_me", "query_player", "invalid"]
+    action: Literal[
+        "help",
+        "bind",
+        "unbind",
+        "query_me",
+        "query_player",
+        "ship_me",
+        "ship_player",
+        "invalid",
+    ]
     region: Region | None = None
     nickname: str | None = None
     metric: RecordMetric | None = None
     top_n: int | None = None
+    ship_query: str | None = None
+    filters: RecordFilter = RecordFilter()
     error_message: str | None = None

@@ -27,6 +27,16 @@
     ],
     "hint": "base_165 = 默认按战舰高账 ÷1.65 换算基础经验；raw = 官方 API 原始值（含高账加成）"
   },
+  "result_style": {
+    "description": "查询结果输出方式",
+    "type": "string",
+    "default": "image",
+    "options": [
+      "image",
+      "text"
+    ],
+    "hint": "image = 渲染高清海报卡片（失败时自动降级为纯文本）；text = 直接输出结构化纯文本"
+  },
   "ship_cache_ttl_hours": {
     "description": "舰船百科本地缓存有效期（小时）",
     "type": "int",

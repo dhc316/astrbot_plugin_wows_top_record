@@ -11,10 +11,12 @@ from core.models import (
     NoBattleDataError,
     PlayerNotFoundError,
     PlayerSummary,
+    RecordFilter,
     RecordMetric,
     RecordsReport,
     Region,
     ShipMeta,
+    ShipProfileReport,
     WoWSError,
 )
 from core.records_service import RecordsService
@@ -148,8 +150,38 @@ class RecordsServiceTests(unittest.IsolatedAsyncioTestCase):
                 Region.ASIA, 42, RecordMetric.DAMAGE, 5
             )
 
-        self.wg.get_ships_stats.assert_not_awaited()
         self.wg.get_ships_encyclopedia.assert_not_awaited()
+        self.wg.get_vortex_zh_sg_names.assert_not_awaited()
+
+    async def test_account_info_and_ship_stats_fetch_concurrently(self):
+        started = 0
+        both_started = asyncio.Event()
+
+        async def gate(result):
+            nonlocal started
+            started += 1
+            if started == 2:
+                both_started.set()
+            await both_started.wait()
+            return result
+
+        info = self.wg.get_account_info.return_value
+        stats = self.wg.get_ships_stats.return_value
+
+        async def fetch_info(r, a):
+            return await gate(info)
+
+        async def fetch_stats(r, a):
+            return await gate(stats)
+
+        self.wg.get_account_info.side_effect = fetch_info
+        self.wg.get_ships_stats.side_effect = fetch_stats
+
+        report = await asyncio.wait_for(
+            self.service.build_records_report(Region.ASIA, 42, RecordMetric.DAMAGE, 5),
+            timeout=5,
+        )
+        self.assertEqual(len(report.rows), 1)
 
     async def test_no_qualifying_pvp_records(self):
         invalid = [
@@ -258,18 +290,23 @@ class RecordsServiceTests(unittest.IsolatedAsyncioTestCase):
         ships[8] = ShipMeta(
             8, "Cleveland", 8, "Cruiser", "usa", image_url="https://cdn.example/8.png"
         )
-        # Neither download can finish until both have started.
-        barrier = asyncio.Barrier(2)
+        # Neither download can finish until both have started (Python 3.10 safe).
+        waiting = 0
+        ready = asyncio.Event()
 
         async def download(url):
-            await barrier.wait()
+            nonlocal waiting
+            waiting += 1
+            if waiting == 2:
+                ready.set()
+            await ready.wait()
             return url.encode()
 
         self.wg.download_image.side_effect = download
-        async with asyncio.timeout(5):
-            report = await service.build_records_report(
-                Region.ASIA, 42, RecordMetric.DAMAGE, 5
-            )
+        report = await asyncio.wait_for(
+            service.build_records_report(Region.ASIA, 42, RecordMetric.DAMAGE, 5),
+            timeout=5,
+        )
 
         self.assertEqual(self.wg.download_image.await_count, 2)
         self.assertEqual([row.ship_id for row in report.rows], [7, 8])
@@ -322,6 +359,104 @@ class RecordsServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(row.nation)
         self.assertFalse(row.is_premium)
         self.assertFalse(row.is_special)
+
+    async def test_filtered_records_by_tier_type_and_nation(self):
+        self.wg.get_ships_stats.return_value = [
+            damage_record(1, 20, 260_000),
+            damage_record(2, 15, 220_000),
+            damage_record(3, 10, 180_000),
+        ]
+        self.wg.get_ships_encyclopedia.return_value = {
+            1: ShipMeta(1, "大和", 10, "Battleship", "japan"),
+            2: ShipMeta(2, "基林", 10, "Destroyer", "usa"),
+            3: ShipMeta(3, "本森", 8, "Destroyer", "usa"),
+        }
+        filt = RecordFilter(
+            tiers=frozenset({8, 10}),
+            ship_types=frozenset({"Destroyer"}),
+            nations=frozenset({"usa"}),
+        )
+
+        report = await self.service.build_records_report(
+            Region.ASIA, 42, RecordMetric.DAMAGE, 10, filters=filt
+        )
+
+        self.assertEqual(report.total_ships, 2)
+        self.assertEqual([r.ship_name for r in report.rows], ["基林", "本森"])
+        self.assertIn("T8/T10", report.filter_desc)
+        self.assertIn("驱逐舰", report.filter_desc)
+        self.assertIn("美系", report.filter_desc)
+
+    async def test_filtered_records_empty_raises_no_battle_data(self):
+        filt = RecordFilter(tiers=frozenset({11}))
+        with self.assertRaisesRegex(NoBattleDataError, "超战"):
+            await self.service.build_records_report(
+                Region.ASIA, 42, RecordMetric.DAMAGE, 10, filters=filt
+            )
+
+    async def test_build_ship_profile_exact_and_partial_match(self):
+        service = RecordsService(self.wg, self.cache, self.store, xp_mode="base_165")
+        self.wg.get_ships_stats.return_value = [
+            {
+                "ship_id": 7,
+                "pvp": {
+                    "battles": 100,
+                    "wins": 62,
+                    "survived_battles": 55,
+                    "damage_dealt": 12_000_000,
+                    "xp": 210_000,
+                    "frags": 135,
+                    "art_agro": 150_000_000,
+                    "torpedo_agro": 50_000_000,
+                    "main_battery": {"shots": 2000, "hits": 700},
+                    "max_damage_dealt": 285_000,
+                    "max_xp": 7343,
+                    "max_frags_battle": 7,
+                    "max_planes_killed": 18,
+                    "max_ships_spotted": 6,
+                    "max_total_agro": 3_200_000,
+                },
+            }
+        ]
+        self.wg.get_ships_encyclopedia.return_value = {
+            7: ShipMeta(7, "小鲨鱼", 10, "Destroyer", "japan", is_special=True)
+        }
+        self.wg.get_vortex_zh_sg_names.return_value = {7: "猫鲨"}
+
+        profile = await service.build_ship_profile(Region.ASIA, 42, "猫鲨")
+
+        self.assertIsInstance(profile, ShipProfileReport)
+        self.assertEqual(profile.ship_name, "猫鲨")
+        self.assertTrue(profile.is_special)
+        self.assertEqual(profile.battles, 100)
+        self.assertAlmostEqual(profile.win_rate, 62.0)
+        self.assertAlmostEqual(profile.survival_rate, 55.0)
+        self.assertEqual(profile.avg_damage, 120_000)
+        self.assertEqual(profile.avg_agro, 2_000_000)
+        self.assertAlmostEqual(profile.avg_frags, 1.35)
+        self.assertAlmostEqual(profile.main_battery_hit_rate, 35.0)
+        self.assertEqual(profile.max_damage, 285_000)
+        self.assertEqual(profile.max_xp, 4450)
+        self.assertEqual(profile.max_frags, 7)
+        self.assertEqual(profile.max_planes, 18)
+        self.assertEqual(profile.max_spotted, 6)
+        self.assertEqual(profile.max_agro, 3_200_000)
+
+    async def test_build_ship_profile_ambiguous_and_not_found(self):
+        self.wg.get_ships_stats.return_value = [
+            damage_record(7, 10, 100_000),
+            damage_record(8, 12, 110_000),
+        ]
+        self.wg.get_ships_encyclopedia.return_value = {
+            7: ShipMeta(7, "大和", 10, "Battleship", "japan"),
+            8: ShipMeta(8, "大和 黑色", 10, "Battleship", "japan", is_premium=True),
+        }
+
+        with self.assertRaisesRegex(WoWSError, "找到多艘匹配战舰"):
+            await self.service.build_ship_profile(Region.ASIA, 42, "大")
+
+        with self.assertRaisesRegex(WoWSError, "未找到"):
+            await self.service.build_ship_profile(Region.ASIA, 42, "不存在战舰")
 
 
 if __name__ == "__main__":

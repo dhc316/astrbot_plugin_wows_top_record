@@ -36,22 +36,30 @@ from .core.models import Region, WoWSError
 from .core.records_service import RecordsService, parse_wws_command
 from .core.ship_cache import ShipMetaCache
 from .core.wg_client import WGClient
-from .ui import render_help_card, render_records_card
+from .ui import (
+    format_records_text,
+    format_ship_profile_text,
+    render_help_card,
+    render_records_card,
+    render_ship_profile_card,
+)
 
 PLUGIN_NAME = "astrbot_plugin_wows_top_record"
 LEGACY_PLUGIN_NAME = "astrbot_plugin_wows_wws"
 PLUGIN_REPO = "https://github.com/dhc316/astrbot_plugin_wows_top_record"
 PLUGIN_DESC = (
-    "查询战舰世界账号单船历史最高纪录（支持 TOP 1–20），覆盖伤害、经验、击沉等指标，"
+    "查询战舰世界账号单船历史最高纪录（TOP 1–20，支持等级/舰种/系别筛选）与单船六维巅峰档案，"
     "直连官方 API 并展示亚服原版中文船名与战舰图鉴；每艘船最多收录一条纪录。"
 )
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "2.1.0"
 _HELP_TEXT = (
-    "/wws <服务器> <昵称> <指标> [数量]\n"
+    "/wws <服务器> <昵称> <指标> [数量] [筛选]\n"
     "/wws 绑定 <服务器> <昵称> 或 /wws 解绑\n"
-    "/wws me <指标> [数量]\n"
+    "/wws me <指标> [数量] [筛选]\n"
+    "/wws me 船 <船名> 或 /wws <服务器> <昵称> 船 <船名>\n"
     "服务器：亚服、欧服、美服、俄服\n"
-    "指标：伤害、经验、击沉、击落、点亮、潜在伤害；数量：1–20"
+    "指标：伤害、经验、击沉、击落、点亮、潜在伤害；数量：1–20\n"
+    "筛选：T8/T8-T10/超战 · 战列/巡洋/驱逐/航母/潜艇 · 日系/美系等"
 )
 
 
@@ -185,6 +193,8 @@ class WoWSRecordsPlugin(Star):
         settings = config or {}
         self._default_top_n = _bounded_int(settings.get("default_top_n"), 10, 1, 20)
         xp_mode = _text(settings.get("xp_display_mode"))
+        result_style = _text(settings.get("result_style")).casefold()
+        self._result_style = "text" if result_style == "text" else "image"
         ttl_hours = _bounded_int(settings.get("ship_cache_ttl_hours"), 24, 1, 720)
         val = settings.get("use_zh_sg_names")
         use_zh_sg = val if isinstance(val, bool) else True
@@ -277,13 +287,17 @@ class WoWSRecordsPlugin(Star):
                 return
 
             if parsed.action == "help":
+                if self._result_style == "text":
+                    yield event.plain_result(_HELP_TEXT)
+                    return
                 try:
                     png = await asyncio.to_thread(render_help_card, PLUGIN_VERSION)
+                    img_comp = _image_component(png, self._data_dir / "cards")
                 except Exception as err:
                     logger.error("WoWS 帮助卡片生成失败：%s", type(err).__name__)
                     yield event.plain_result(_HELP_TEXT)
                     return
-                yield event.chain_result([_image_component(png, self._data_dir / "cards")])
+                yield event.chain_result([img_comp])
                 return
 
             if parsed.action == "bind":
@@ -296,7 +310,7 @@ class WoWSRecordsPlugin(Star):
                 )
                 yield event.plain_result(
                     f"绑定成功：{binding.region.cn_name} {binding.nickname}。"
-                    "发送 /wws me 伤害 查看纪录。"
+                    "发送 /wws me 伤害 查看纪录，或 /wws me 船 <船名> 查看单船档案。"
                 )
                 return
 
@@ -307,20 +321,61 @@ class WoWSRecordsPlugin(Star):
                 )
                 return
 
+            if parsed.action in {"ship_me", "ship_player"}:
+                assert parsed.ship_query is not None
+                if parsed.action == "ship_me":
+                    profile_coro = self._service.query_bound_ship_profile(
+                        _sender_id(event), parsed.ship_query
+                    )
+                else:
+                    assert parsed.region is not None and parsed.nickname is not None
+                    profile_coro = self._service.query_player_ship_profile(
+                        parsed.region, parsed.nickname, parsed.ship_query
+                    )
+                profile = await asyncio.wait_for(profile_coro, timeout=self._query_timeout)
+                if self._result_style == "text":
+                    yield event.plain_result(format_ship_profile_text(profile))
+                    return
+                try:
+                    png = await asyncio.to_thread(render_ship_profile_card, profile)
+                    img_comp = _image_component(png, self._data_dir / "cards")
+                except Exception as err:
+                    logger.error("WoWS 单船档案卡生成失败，降级为文本：%s", type(err).__name__)
+                    yield event.plain_result(format_ship_profile_text(profile))
+                    return
+                yield event.chain_result([img_comp])
+                return
+
             assert parsed.metric is not None
             if parsed.action == "query_me":
                 query = self._service.query_bound_records(
-                    _sender_id(event), parsed.metric, parsed.top_n
+                    _sender_id(event),
+                    parsed.metric,
+                    parsed.top_n,
+                    filters=parsed.filters,
                 )
             else:
                 assert parsed.action == "query_player"
                 assert parsed.region is not None and parsed.nickname is not None
                 query = self._service.query_player_records(
-                    parsed.region, parsed.nickname, parsed.metric, parsed.top_n
+                    parsed.region,
+                    parsed.nickname,
+                    parsed.metric,
+                    parsed.top_n,
+                    filters=parsed.filters,
                 )
             report = await asyncio.wait_for(query, timeout=self._query_timeout)
-            png = await asyncio.to_thread(render_records_card, report)
-            yield event.chain_result([_image_component(png, self._data_dir / "cards")])
+            if self._result_style == "text":
+                yield event.plain_result(format_records_text(report))
+                return
+            try:
+                png = await asyncio.to_thread(render_records_card, report)
+                img_comp = _image_component(png, self._data_dir / "cards")
+            except Exception as err:
+                logger.error("WoWS 纪录卡片生成失败，降级为文本：%s", type(err).__name__)
+                yield event.plain_result(format_records_text(report))
+                return
+            yield event.chain_result([img_comp])
         except WoWSError as err:
             yield event.plain_result(err.message)
         except (asyncio.TimeoutError, TimeoutError):
