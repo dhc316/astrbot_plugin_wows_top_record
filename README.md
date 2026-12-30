@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="战舰世界·单船最高纪录榜 Logo" width="128" height="128" style="border-radius: 24px;">
+</p>
+
 # 战舰世界·单船最高纪录榜 (`astrbot_plugin_wows_top_record`)
 
 ![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D3.4.0%2C%3C5-2563eb)
