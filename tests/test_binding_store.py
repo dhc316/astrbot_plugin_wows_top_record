@@ -6,9 +6,10 @@ from pathlib import Path
 
 from core.binding_store import BindingStore
 from core.models import PlayerBinding, Region
+from tests._compat import CompatAsyncTestCase
 
 
-class BindingStoreTests(unittest.IsolatedAsyncioTestCase):
+class BindingStoreTests(CompatAsyncTestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "bindings.json"

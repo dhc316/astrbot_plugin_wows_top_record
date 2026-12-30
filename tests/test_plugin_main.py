@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch, sentinel
 
 from PIL import Image
 
+from tests._compat import CompatAsyncTestCase
+
 
 def astrbot_stubs():
     """Supply only the AstrBot imports used by main.py, not plugin logic."""
@@ -37,7 +39,7 @@ def astrbot_stubs():
     return {m.__name__: m for m in (astrbot, api, event, star, components)}
 
 
-class PluginMainTests(unittest.IsolatedAsyncioTestCase):
+class PluginMainTests(CompatAsyncTestCase):
     @classmethod
     def setUpClass(cls):
         # The plugin root is a namespace package. Keep its relative imports

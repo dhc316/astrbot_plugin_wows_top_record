@@ -7,6 +7,7 @@ import aiohttp
 
 from core.models import ConfigMissingError, PlayerSummary, Region, ShipMeta, WGAPIError
 from core.wg_client import WGClient
+from tests._compat import CompatAsyncTestCase
 
 
 def response(payload=None, *, status=200):
@@ -31,7 +32,7 @@ def api_error(code, message):
     return response({"status": "error", "error": {"code": code, "message": message}})
 
 
-class WGClientTests(unittest.IsolatedAsyncioTestCase):
+class WGClientTests(CompatAsyncTestCase):
     def setUp(self):
         self.enterContext(
             patch.dict(os.environ, {"WOWS_WG_APP_ID": "", "WOWS_LESTA_APP_ID": ""})

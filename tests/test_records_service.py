@@ -22,6 +22,7 @@ from core.models import (
 from core.records_service import RecordsService
 from core.ship_cache import ShipMetaCache
 from core.wg_client import WGClient
+from tests._compat import CompatAsyncTestCase
 
 
 def damage_record(ship_id, battles, damage):
@@ -31,7 +32,7 @@ def damage_record(ship_id, battles, damage):
     }
 
 
-class RecordsServiceTests(unittest.IsolatedAsyncioTestCase):
+class RecordsServiceTests(CompatAsyncTestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.icon_cache_dir = directory / "icons"

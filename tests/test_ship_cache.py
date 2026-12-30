@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock, call, patch
 
 from core.models import Region, ShipMeta
 from core.ship_cache import ShipMetaCache
+from tests._compat import CompatAsyncTestCase
 
 
-class ShipMetaCacheTests(unittest.IsolatedAsyncioTestCase):
+class ShipMetaCacheTests(CompatAsyncTestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.path = Path(directory) / "ships.json"
