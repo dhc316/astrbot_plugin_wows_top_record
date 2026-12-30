@@ -1,0 +1,48 @@
+{
+  "application_id": {
+    "description": "Wargaming 开发者平台 application_id（亚/欧/美服）",
+    "type": "string",
+    "default": "",
+    "hint": "前往 https://developers.wargaming.net 免费申请；也可通过环境变量 WOWS_WG_APP_ID 提供"
+  },
+  "lesta_application_id": {
+    "description": "Lesta 开发者平台 application_id（俄服 api.korabli.su，可选）",
+    "type": "string",
+    "default": "",
+    "hint": "如需查询俄服请前往 https://developers.lesta.ru 申请，留空则不启用俄服"
+  },
+  "default_top_n": {
+    "description": "未指定条数 N 时的默认榜单条数（1-20）",
+    "type": "int",
+    "default": 10,
+    "hint": "范围 1 到 20，默认 10"
+  },
+  "xp_display_mode": {
+    "description": "单场经验显示口径",
+    "type": "string",
+    "default": "base_165",
+    "options": [
+      "base_165",
+      "raw"
+    ],
+    "hint": "base_165 = 默认按战舰高账 ÷1.65 换算基础经验；raw = 官方 API 原始值（含高账加成）"
+  },
+  "ship_cache_ttl_hours": {
+    "description": "舰船百科本地缓存有效期（小时）",
+    "type": "int",
+    "default": 24,
+    "hint": "减少重复请求 encyclopedia/ships 与 Vortex zh_sg 船名表，默认 24 小时"
+  },
+  "use_zh_sg_names": {
+    "description": "优先使用亚服官方未和谐简体船名（zh_sg）",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后按 TTL 缓存 WG Vortex zh_sg 全量船名（猫鲨/白龙/赤龙/信浓/自主等），拉取失败自动回退官方 PAPI zh-cn"
+  },
+  "request_timeout_sec": {
+    "description": "单次 API 请求超时时间（秒）",
+    "type": "int",
+    "default": 30,
+    "hint": "范围 5 到 120，默认 30 秒"
+  }
+}
