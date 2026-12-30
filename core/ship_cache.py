@@ -16,6 +16,7 @@ _Cache: TypeAlias = dict[str, dict[int, tuple[float, ShipMeta]]]
 _VortexNames: TypeAlias = dict[str, tuple[float, dict[int, str]]]
 _Fetcher: TypeAlias = Callable[[Region, list[int]], Awaitable[dict[int, ShipMeta]]]
 _VORTEX_KEY = "_vortex_zh_sg"
+_REGION_VALUES = frozenset(region.value for region in Region)
 
 
 def _read_vortex_names(data: object, now: float) -> _VortexNames:
@@ -51,7 +52,7 @@ def _read_cache(path: Path) -> tuple[_Cache, _VortexNames]:
     data = _read_json(path)
     vortex_names = _read_vortex_names(data.pop(_VORTEX_KEY, None), now)
     for region, entries in data.items():
-        if region not in Region or not isinstance(entries, dict):
+        if region not in _REGION_VALUES or not isinstance(entries, dict):
             continue
         ships: dict[int, tuple[float, ShipMeta]] = {}
         for key, entry in entries.items():
